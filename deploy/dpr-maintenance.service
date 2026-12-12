@@ -1,0 +1,14 @@
+[Unit]
+Description=MargDrishti pilot PDF retention and SQLite backup
+RequiresMountsFor=/srv/dpr-encrypted /srv/dpr-backups
+
+[Service]
+Type=oneshot
+User=dpr
+Group=dpr
+WorkingDirectory=/opt/margdrishti
+EnvironmentFile=/etc/margdrishti/pilot.env
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/opt/margdrishti/.venv/bin/python -m scripts.maintain_pilot_storage purge
+ExecStart=/opt/margdrishti/.venv/bin/python -m scripts.maintain_pilot_storage backup /srv/dpr-backups

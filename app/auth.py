@@ -22,11 +22,13 @@ import secrets
 import sqlite3
 import sys
 from threading import Lock
+
+from app.pilot_storage import data_dir
 from time import monotonic
 
 # uploader: add packages and start audits. reviewer: record decisions.
-# exporter: download reports. admin: everything.
-ROLES = ("uploader", "reviewer", "exporter", "admin")
+# approver: independently approve and export. exporter: legacy export access. admin: all roles.
+ROLES = ("uploader", "reviewer", "approver", "exporter", "admin")
 COOKIE = "dpr_session"
 SESSION_HOURS = 12
 MIN_PASSWORD = 10
@@ -42,6 +44,7 @@ POLICY = [(method, re.compile(pattern), role) for method, pattern, role in (
     ("POST", r"/audits/[^/]+/review", "reviewer"),
     ("POST", r"/api/audits/[^/]+/review", "reviewer"),
     ("POST", r"/package-audit/[^/]+/review", "reviewer"),
+    ("POST", r"/(?:api/audits|package-audit)/[^/]+/approve", "approver"),
     ("GET", r"/api/audits/[^/]+/export\.[a-z]+", "exporter"),
     ("POST", r"/api/audits", "uploader"),
     ("POST", r"/api/extract/[^/]+", "uploader"),
@@ -56,7 +59,8 @@ class User:
     roles: frozenset[str]
 
     def can(self, role: str) -> bool:
-        return "admin" in self.roles or role in self.roles
+        return ("admin" in self.roles or role in self.roles
+                or (role == "exporter" and "approver" in self.roles))
 
 
 def required_role(method: str, path: str) -> str | None:
@@ -241,9 +245,8 @@ def signed(request, review):
 
 
 def main(argv: list[str] | None = None) -> int:
-    root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(prog="python -m app.auth", description="Manage local accounts.")
-    parser.add_argument("--db", type=Path, default=root / "data" / "reviews-users.sqlite3",
+    parser.add_argument("--db", type=Path, default=data_dir() / "reviews-users.sqlite3",
                         help="accounts database (default: data/reviews-users.sqlite3)")
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("create", help="add an account")

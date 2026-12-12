@@ -32,6 +32,14 @@ def review_status(report: dict) -> str:
 
 def details(report: dict, generated_at: str) -> list[tuple[str, str]]:
     review = report.get("review") or {}
+    approval = report.get("approval") or {}
+    extraction = []
+    for kind, item in report.get("extraction", {}).items():
+        score = item["score"]
+        confidence = f"Heuristic confidence {score:.0%}." if score is not None else "Confidence unavailable."
+        status = "Included." if item["included"] else "Excluded."
+        warning = " Manual verification required." if item["manual_verification_required"] else ""
+        extraction.append((f"Extraction: {kind}", f"{confidence}{warning} {status}"))
     return [
         ("Package", report["package"]),
         ("Audit run", report["id"]),
@@ -40,10 +48,14 @@ def details(report: dict, generated_at: str) -> list[tuple[str, str]]:
         ("Reviewer", review.get("reviewer") or "None recorded"),
         ("Decision recorded", review.get("recorded_at") or "None recorded"),
         ("Rationale", review.get("rationale") or "None recorded"),
+        ("Approved by", approval.get("approver") or "None recorded"),
+        ("Approval recorded", approval.get("recorded_at") or "None recorded"),
+        ("Approval rationale", approval.get("rationale") or "None recorded"),
         ("Applicable on", report.get("applicable_on") or "Not supplied"),
         ("Regulatory scope", report.get("regulatory_scope") or "Not supplied"),
         ("Clause corpus", report.get("corpus") or "None configured"),
         ("Report generated", generated_at),
+        *extraction,
     ]
 
 

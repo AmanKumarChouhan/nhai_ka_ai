@@ -16,6 +16,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app import auth
 from app.audit import Source, audit_package
 from app.package_routes import package_router
+from app.regulations import Corpus
+from app.pilot_storage import data_dir, retention_days
 from app.review import DECISION_LABELS, ReviewDecision, initialize, record_review, review_history
 
 APP_DIR = Path(__file__).resolve().parent
@@ -38,8 +40,17 @@ def create_app(
     fixture_dir: Path = ROOT / "tests" / "fixtures",
     db_path: Path = ROOT / "data" / "reviews.sqlite3",
     require_login: bool = False,
+    pilot: bool = False,
+    demo_corpus: Corpus | None = None,
 ) -> FastAPI:
     """Build the app. With require_login, every page needs an account from `python -m app.auth`."""
+    if pilot and (not require_login or demo_corpus is not None or not retention_days()
+                  or not os.environ.get("DPR_DATA_DIR")
+                  or os.environ.get("DPR_ENCRYPTED_VOLUME") != "1"):
+        raise RuntimeError("Pilot mode requires authentication, document retention, and an explicitly configured encrypted volume.")
+    if pilot and os.environ.get("DPR_CORPUS_PATH"):
+        from app.verified_corpus import load_verified
+        load_verified(Path(os.environ["DPR_CORPUS_PATH"]))
     users_db = db_path.with_name(f"{db_path.stem}-users.sqlite3")
     throttle = auth.Throttle()
     hosts = [host.strip() for host in os.environ.get("DPR_ALLOWED_HOSTS", "").split(",") if host.strip()]
@@ -69,6 +80,9 @@ def create_app(
         path = request.url.path
         request.state.user = None
         request.state.login = require_login
+        request.state.pilot = pilot
+        if pilot and request.url.scheme != "https":
+            return JSONResponse({"detail": "HTTPS required."}, 400)
         request.state.can = lambda role: True
         if not require_login or path == "/login" or path.startswith("/static/"):
             return await call_next(request)
@@ -126,7 +140,7 @@ def create_app(
         response = RedirectResponse(local_path(next), status_code=303)
         response.set_cookie(auth.COOKIE, auth.start_session(users_db, user), path="/",
                             max_age=auth.SESSION_HOURS * 3600, httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https")
+                            secure=pilot or request.url.scheme == "https")
         return response
 
     @application.post("/logout")
@@ -139,6 +153,8 @@ def create_app(
 
     @application.get("/", response_class=HTMLResponse)
     def index(request: Request):
+        if pilot:
+            return RedirectResponse('/package-audit', status_code=303)
         audit = request.app.state.audit
         return templates.TemplateResponse(
             request=request,
@@ -153,6 +169,8 @@ def create_app(
 
     @application.get("/sources/{source}/highlight.png")
     def highlight(request: Request, source: Source):
+        if pilot:
+            raise HTTPException(404)
         preview = request.app.state.previews.get(source)
         if preview is None:
             raise HTTPException(404, "No unambiguous source highlight.")
@@ -160,6 +178,8 @@ def create_app(
 
     @application.get("/sources/{source}/original.pdf")
     def original(request: Request, source: Source):
+        if pilot:
+            raise HTTPException(404)
         return Response(request.app.state.sources[source], media_type="application/pdf")
 
     @application.post("/audits/{audit_id}/review")
@@ -170,15 +190,17 @@ def create_app(
         if origin and origin != str(request.base_url).rstrip("/"):
             raise HTTPException(403, "Review submissions must come from the audit page.")
         audit = request.app.state.audit
-        if audit_id != audit.id or audit.status != "fail":
+        if pilot or audit_id != audit.id or audit.status != "fail":
             raise HTTPException(404, "No reviewable discrepancy for this audit.")
         record_review(db_path, audit_id, auth.signed(request, review))
         return RedirectResponse("/#review", status_code=303)
 
-    application.include_router(package_router(templates, db_path))
+    application.include_router(package_router(templates, db_path, pilot=pilot, demo_corpus=demo_corpus))
     return application
 
 
 # The served app asks for a sign-in unless DPR_AUTH=off. Tests and scripts that call
 # create_app() themselves choose.
-app = create_app(require_login=os.environ.get("DPR_AUTH", "on").strip().lower() != "off")
+app = create_app(db_path=data_dir() / "reviews.sqlite3",
+                 require_login=os.environ.get("DPR_AUTH", "on").strip().lower() != "off",
+                 pilot=os.environ.get("DPR_PILOT") == "1")

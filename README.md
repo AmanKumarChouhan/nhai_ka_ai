@@ -111,9 +111,9 @@ The system uses an existing language model to extract and explain information. V
 ## What is not covered yet
 
 - **Complete real DPR validation.** The public NH-4A excerpt verifies OCR on a real table and shows a continuation that Docling grouped with adjacent prose. A complete real package with matching schedules, drawings and BOQs is still needed to verify engineering findings end to end.
-- **Real standards.** The clause corpus is fictional. Loading IRC, MoRTH or NHAI text needs licensed copies and an engineer to map each clause to a rule. Set `DPR_CORPUS_PATH` to a reviewed corpus file once you have one.
+- **Real standards.** The local demo uses fictional clauses. To configure real IRC, MoRTH or NHAI text, follow the [verified corpus intake](PILOT_READINESS.md#2-load-authorized-regulatory-text).
 - **Drawing geometry.** The app reads labelled text on born-digital drawings. It does not measure lines, follow dimension arrows, or read CAD files or scanned drawings.
-- **Tables that span pages** without repeating their header are not read by the text-layer reader. Two-line headers need aligned text and recognized column names.
+- **Complex tables.** Two-line headings need aligned text and recognized columns. The readers can propose some headerless continuations with a manual verification warning. Layouts interrupted by prose still require special care.
 
 ## Example finding
 
@@ -128,6 +128,7 @@ A synthetic technical schedule lists a carriageway width of **7.0 m** at **km 24
 | [Implementation roadmap](ROADMAP.md) | Phases 0–5, priorities, acceptance criteria and demo sequence |
 | [Contributing](CONTRIBUTING.md) | How to start development and work with test data |
 | [Demo runbook](DEMO.md) | A ten-minute walkthrough with the synthetic demo package |
+| [Pilot readiness](PILOT_READINESS.md) | Benchmarking, verified corpus intake, engineering sign-off, pilot security and operations |
 | [Deployment](DEPLOY.md) | Running the app on a server behind HTTPS |
 
 See [Contributing](CONTRIBUTING.md#test-the-width-audit) for test and fixture-generation commands.

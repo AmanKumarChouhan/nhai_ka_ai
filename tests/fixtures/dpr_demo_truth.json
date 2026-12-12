@@ -1,0 +1,116 @@
+{
+  "name": "Generated synthetic pilot benchmark",
+  "documents": {
+    "schedule": "schedule.pdf",
+    "drawing": "drawing.pdf",
+    "boq_lines": "boq_lines.pdf",
+    "boq_subtotals": "boq_subtotals.pdf"
+  },
+  "cells": {
+    "schedule": [
+      {
+        "alignment": "Main",
+        "segment_id": "S1",
+        "start_m": 24000,
+        "end_m": 25000,
+        "carriageway_m": "7",
+        "shoulder_m": "1.5"
+      },
+      {
+        "alignment": "Main",
+        "segment_id": "S2",
+        "start_m": 25000,
+        "end_m": 26000,
+        "carriageway_m": "7",
+        "shoulder_m": "1.5"
+      },
+      {
+        "alignment": "Main",
+        "segment_id": "S3",
+        "start_m": 26200,
+        "end_m": 27000,
+        "carriageway_m": "7",
+        "shoulder_m": "2.5"
+      }
+    ],
+    "drawing": [
+      {
+        "alignment": "Main",
+        "segment_id": "S1",
+        "carriageway_m": "7.5",
+        "shoulder_m": "1.5"
+      },
+      {
+        "alignment": "Main",
+        "segment_id": "S2",
+        "carriageway_m": "7",
+        "shoulder_m": "1.5"
+      },
+      {
+        "alignment": "Main",
+        "segment_id": "S3",
+        "carriageway_m": "7",
+        "shoulder_m": "2.5"
+      }
+    ],
+    "boq_lines": [
+      {
+        "section": "Earthwork",
+        "item_code": "E1",
+        "line_id": "1",
+        "unit": "m3",
+        "quantity": "40",
+        "rate": "7.50",
+        "amount": "300.00"
+      },
+      {
+        "section": "Earthwork",
+        "item_code": "E2",
+        "line_id": "2",
+        "unit": "m3",
+        "quantity": "10",
+        "rate": "5.00",
+        "amount": "55.00"
+      }
+    ],
+    "boq_subtotals": [
+      {
+        "section": "Earthwork",
+        "amount": "350.00"
+      }
+    ]
+  },
+  "continuous_alignments": [
+    "Main"
+  ],
+  "failures": [
+    {
+      "rule_id": "DPR-04",
+      "key": [
+        "Main",
+        "S2",
+        "S3"
+      ]
+    },
+    {
+      "rule_id": "DPR-06",
+      "key": [
+        "Main",
+        "S1"
+      ]
+    },
+    {
+      "rule_id": "DPR-12",
+      "key": [
+        "Earthwork",
+        "2"
+      ]
+    },
+    {
+      "rule_id": "DPR-13",
+      "key": [
+        "Earthwork"
+      ]
+    }
+  ]
+}

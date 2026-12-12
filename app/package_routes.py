@@ -26,7 +26,9 @@ from app.package_models import AuditPackage, EvidenceRef, Segment
 from app.package_workflow import PackageWorkflow
 from app.ragflow import MAX_PDF, connect, deepdoc_blocks
 from app.regulations import Corpus, search
-from app.review import DECISION_LABELS, ReviewDecision
+from app.verified_corpus import load_verified
+from app.review import ApprovalRequest, DECISION_LABELS, ReviewDecision
+from app.pilot_storage import log_export
 from app.rules import RULES
 from app.text_tables import ADAPTER as TEXT_LAYER, text_layer_blocks
 
@@ -52,11 +54,19 @@ Tolerance = Annotated[Decimal, Form(ge=0)]
 PRIVATE_RESPONSE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 
 
+def confidence(adapters: list[str], issues: list[str], rows: list) -> dict:
+    # A conservative heuristic, not a calibrated probability of correctness.
+    score = (0.95 if adapters == ["docling"] else 0.65) if rows else 0.0
+    if issues and rows:
+        score = min(score, 0.5)
+    return {"score": score, "manual_verification_required": score < 0.8}
+
+
 def file_name(name: str | None) -> str:
     return (name or "source.pdf").replace("\\", "/").split("/")[-1][:100] or "source.pdf"
 
 
-def package_router(templates, db_path: Path) -> APIRouter:
+def package_router(templates, db_path: Path, *, pilot=False, demo_corpus: Corpus | None = None) -> APIRouter:
     router = APIRouter()
     package_db = db_path.with_name(f"{db_path.stem}-packages.sqlite3")
     workflow = PackageWorkflow(package_db)
@@ -82,12 +92,23 @@ def package_router(templates, db_path: Path) -> APIRouter:
 
     def configured_corpus() -> Corpus | None:
         location = os.environ.get("DPR_CORPUS_PATH")
-        return Corpus.model_validate_json(Path(location).read_bytes()) if location else None
+        if not location:
+            return demo_corpus
+        try:
+            return load_verified(Path(location)).index()
+        except (OSError, ValueError) as exc:
+            logger.error("Configured regulatory corpus could not be loaded.")
+            raise HTTPException(503, "Configured regulatory corpus is unavailable.") from exc
 
     @router.post("/api/audits", status_code=201)
     def start_audit(request: Request, package: AuditPackage):
         same_origin(request)
-        return workflow.start(package, configured_corpus())
+        extraction = {
+            kind: {"score": None, "manual_verification_required": True, "included": True,
+                   "adapters": [], "issues": ["Source extraction confidence was not assessed by this upload workflow."]}
+            for kind in KIND_LABELS if getattr(package, kind)
+        }
+        return workflow.start(package, configured_corpus(), extraction=extraction)
 
     @router.get("/api/audits/{run_id}")
     def read_audit(run_id: RunID):
@@ -98,15 +119,41 @@ def package_router(templates, db_path: Path) -> APIRouter:
         same_origin(request)
         return record(run_id, signed(request, review))
 
+    def approve(request: Request, run_id: str, approval: ApprovalRequest) -> dict:
+        same_origin(request)
+        user = request.state.user
+        if user is None or not user.can("approver"):
+            raise HTTPException(403, "A signed-in approver is required.")
+        try:
+            return workflow.approve(run_id, user.username, approval.rationale)
+        except KeyError as exc:
+            raise HTTPException(404, "Audit run not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.post("/api/audits/{run_id}/approve")
+    def approve_audit(request: Request, run_id: RunID, approval: ApprovalRequest):
+        return approve(request, run_id, approval)
+
+    @router.post("/package-audit/{run_id}/approve")
+    def approve_package(request: Request, run_id: RunID, approval: Annotated[ApprovalRequest, Form()]):
+        approve(request, run_id, approval)
+        return RedirectResponse(request.url_for("package_report", run_id=run_id), status_code=303)
+
     @router.get("/api/audits/{run_id}/export.{extension}")
-    def export_audit(run_id: RunID, extension: Literal["pdf", "xlsx"]):
+    def export_audit(request: Request, run_id: RunID, extension: Literal["pdf", "xlsx"]):
         report = get_report(run_id)
+        if pilot and not report.get("approval"):
+            raise HTTPException(409, "An independent approval is required before exporting.")
         generated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if extension == "pdf":
             content, media_type = export_pdf(report, generated_at), "application/pdf"
         else:
             content = export_xlsx(report, generated_at)
             media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        user = request.state.user
+        log_export(package_db, run_id, user.username if user else "local-anonymous",
+                   extension, sha256(content).hexdigest(), bool(report.get("approval")))
         name = f"dpr-audit-{run_id[:12]}.{extension}"
         return Response(content, media_type=media_type,
                         headers={**PRIVATE_RESPONSE, "Content-Disposition": f'attachment; filename="{name}"'})
@@ -204,8 +251,11 @@ def package_router(templates, db_path: Path) -> APIRouter:
             issues.append(NO_ROWS)
         # Partial tables, model-extracted text and rows read without Docling remain drafts for
         # human verification. Keep proposed rows visible, but leave the verified package field unset.
+        quality = confidence(used, issues, records)
         verified = records and not rejected and not {"langextract", TEXT_LAYER} & set(used)
-        return {"field": kind, "candidate_rows": records, "issues": issues, "adapters": used,
+        if pilot and quality["manual_verification_required"]:
+            verified = False
+        return {"confidence": quality, "field": kind, "candidate_rows": records, "issues": issues, "adapters": used,
                 "package_patch": {kind: records if verified else None}}
 
     @router.post("/api/extract/{kind}")
@@ -251,6 +301,7 @@ def package_router(templates, db_path: Path) -> APIRouter:
         if rows or issues or unassigned:
             drawing["adapters"].append("annotations")
             drawing["issues"].extend([*issues, *unassigned])
+        drawing["confidence"] = confidence(drawing["adapters"], drawing["issues"], drawing["rows"])
 
     @router.get("/package-audit", response_class=HTMLResponse)
     def package_home(request: Request):
@@ -310,6 +361,7 @@ def package_router(templates, db_path: Path) -> APIRouter:
                 "sha256": sha256(data).hexdigest(),
                 "adapters": list(result["adapters"]),
                 "issues": list(result["issues"]),
+                "confidence": result["confidence"],
                 "rows": [row.model_dump(mode="json") for row in result["candidate_rows"]],
                 # Clean table rows can be audited as they are. Partial tables, model-extracted
                 # text and drawing annotations need the reviewer to accept them first.
@@ -358,7 +410,12 @@ def package_router(templates, db_path: Path) -> APIRouter:
                 if not rows:
                     return draft_page(request, draft, "Include at least one table with extracted rows.", 422)
                 package = AuditPackage.model_validate({**draft["settings"], **rows})
-                draft["run_id"] = workflow.start(package, configured_corpus())["id"]
+                extraction = {kind: {
+                    **(document.get("confidence") or confidence(document["adapters"], document["issues"],
+                                                                 document["rows"])),
+                    "included": kind in rows, "adapters": document["adapters"], "issues": document["issues"],
+                } for kind, document in draft["documents"].items()}
+                draft["run_id"] = workflow.start(package, configured_corpus(), extraction=extraction)["id"]
                 drafts.set_run(package_db, draft_id, draft["run_id"], sorted(rows))
         return RedirectResponse(request.url_for("package_report", run_id=draft["run_id"]),
                                 status_code=303)
@@ -366,6 +423,8 @@ def package_router(templates, db_path: Path) -> APIRouter:
     @router.post("/package-audit/demo")
     def demo(request: Request):
         same_origin(request)
+        if pilot:
+            raise HTTPException(404, "Demo is disabled in pilot mode.")
         package = AuditPackage.model_validate_json((DEMO / "package.json").read_bytes())
         corpus = Corpus.model_validate_json((DEMO / "corpus.json").read_bytes())
         result = workflow.start(package, corpus)

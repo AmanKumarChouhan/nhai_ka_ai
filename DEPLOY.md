@@ -1,5 +1,7 @@
 # Deployment
 
+Use [pilot readiness](PILOT_READINESS.md#5-deploy-and-verify-the-pilot) for the hardened pilot configuration, Nginx setup and deployment verification. The local server instructions below remain available for demos.
+
 This page describes how to run MargDrishti AI on a server. The steps have not been run end to end: the project has no deployment yet, and the `Dockerfile` has not been built. Treat it as a starting point and test it on your host before a demo.
 
 ## Before you start

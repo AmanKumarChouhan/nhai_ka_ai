@@ -1,0 +1,9 @@
+[Unit]
+Description=Run MargDrishti pilot storage maintenance daily
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

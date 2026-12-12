@@ -14,8 +14,10 @@
     </div>
   </header>
   <main class="container">
-    <p class="context"><a href="{{ url_for('index') }}">Width audit</a>{% if report %} ·
+    {% if report or not request.state.pilot %}
+    <p class="context">{% if not request.state.pilot %}<a href="{{ url_for('index') }}">Width audit</a>{% endif %}{% if report %} ·
       <a href="{{ url_for('package_home') }}">New package audit</a>{% endif %}</p>
+    {% endif %}
     {% if report %}
       <h1>{{ report.package }}</h1>
       <p class="summary">Review status · {{ decisions.get(report.status, "Pending review") }}</p>
@@ -28,7 +30,7 @@
         {% endfor %}
       </dl>
       <p class="summary">
-        {% if request.state.can("exporter") %}
+        {% if request.state.can("exporter") and (not request.state.pilot or report.approval) %}
           <a href="{{ url_for('export_audit', run_id=report.id, extension='pdf') }}">PDF report</a> ·
           <a href="{{ url_for('export_audit', run_id=report.id, extension='xlsx') }}">Excel report</a> ·
         {% endif %}
@@ -69,6 +71,20 @@
           </details>
         {% endfor %}
       </section>
+      {% if report.extraction %}
+      <section class="section">
+        <h2>Extraction confidence</h2>
+        <ul>
+        {% for kind, item in report.extraction.items() %}
+          <li>{{ kind }}: {% if item.score is not none %}{{ (item.score * 100)|round|int }}% (heuristic).{% else %}Confidence unavailable.{% endif %}
+            {% if item.manual_verification_required %}<strong>Manual verification required.</strong>{% endif %}
+            {{ "Included" if item.included else "Excluded" }}.
+            {% for issue in item.issues %}{{ issue }} {% endfor %}
+          </li>
+        {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
       <section class="section" aria-labelledby="review-title">
         <h2 id="review-title">Reviewer decision</h2>
         {% if report.review %}
@@ -76,6 +92,18 @@
             <strong>{{ decisions[report.status] }}</strong>
             <p class="recorded">{{ report.review.reviewer }} · {{ report.review.recorded_at }}</p>
             <p class="rationale">{{ report.review.rationale }}</p>
+            {% if report.approval %}
+              <p>Approved by {{ report.approval.approver }} at {{ report.approval.recorded_at }}</p>
+              <p>{{ report.approval.rationale }}</p>
+            {% elif request.state.user and request.state.can("approver")
+                    and request.state.user.username != report.review.reviewer
+                    and report.status != "clarification_requested" %}
+              <form action="{{ url_for('approve_package', run_id=report.id) }}" method="post">
+                <label for="approval-rationale">Approval rationale</label>
+                <textarea id="approval-rationale" name="rationale" maxlength="1000" required></textarea>
+                <button>Approve reviewer decision</button>
+              </form>
+            {% endif %}
           </div>
         {% elif not request.state.can("reviewer") %}
           <p class="history hint">Recording a decision needs the reviewer role.</p>
@@ -154,10 +182,12 @@
         </details>
         <button>Read the PDFs</button>
       </form>
+      {% if not request.state.pilot %}
       <form class="section" action="{{ url_for('demo') }}" method="post">
         <p class="hint">No documents to hand? Run the checks on the bundled synthetic package.</p>
         <button class="secondary">Run synthetic package</button>
       </form>
+      {% endif %}
       {% endif %}
     {% endif %}
   </main>

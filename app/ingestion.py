@@ -31,6 +31,8 @@ class Block:
     evidence: list[EvidenceRef]
     rows: list[list[str]] = field(default_factory=list)
     row_evidence: list[list[EvidenceRef]] = field(default_factory=list)
+    continuation: bool = False
+    page_height: float | None = None
 
 
 @lru_cache(maxsize=2)
@@ -71,10 +73,14 @@ def docling_blocks(data: bytes, name: str, *, ocr: bool) -> list[Block]:
         document = result.document
         for item, _ in document.iterate_items():
             if hasattr(item, "export_to_dataframe"):
-                frame = item.export_to_dataframe(doc=document)
-                rows = [list(map(str, frame.columns))]
-                rows.extend(["" if value is None else str(value) for value in row]
-                            for row in frame.itertuples(index=False, name=None))
+                data = item.data
+                rows = [[""] * data.num_cols for _ in range(data.num_rows)]
+                for cell in data.table_cells:
+                    for row_index in range(cell.start_row_offset_idx, cell.end_row_offset_idx):
+                        for col_index in range(cell.start_col_offset_idx, cell.end_col_offset_idx):
+                            # Keep vertical spans on their first physical row.
+                            if row_index == cell.start_row_offset_idx:
+                                rows[row_index][col_index] = cell.text or ""
                 text = "\n".join(" | ".join(row) for row in rows)
                 evidence = [_reference(document, p.page_no, p.bbox, text, name) for p in item.prov]
                 row_evidence = []
@@ -90,7 +96,9 @@ def docling_blocks(data: bytes, name: str, *, ocr: bool) -> list[Block]:
                         refs = [_reference(document, page_number, box, " | ".join(row), name)
                                 for box in by_row.get(index, [])[:20]]
                         row_evidence.append(refs or evidence)
-                blocks.append(Block(text, evidence, rows, row_evidence))
+                source_page = document.pages.get(item.prov[0].page_no) if len(item.prov) == 1 else None
+                blocks.append(Block(text, evidence, rows, row_evidence,
+                                    page_height=source_page.size.height if source_page else None))
             elif getattr(item, "text", "").strip():
                 text = item.text
                 evidence = [_reference(document, p.page_no, p.bbox, text, name) for p in item.prov]
@@ -134,9 +142,48 @@ def table_records(blocks: list[Block], kind: Kind) -> tuple[list, list[str]]:
     columns = model.model_fields.keys() - {"evidence"}
     required = {name for name in columns if model.model_fields[name].is_required()}
     records, issues = [], []
+    previous = None
     for block in blocks:
+        if not block.rows:
+            continue
         headers = []
+        skip = set()
+        first = block.evidence[0] if block.evidence else None
+        if previous and first and first.box and first.page and len(block.rows) >= 2:
+            prior, prior_headers, prior_height = previous
+            same_columns = (prior.box and abs(first.box[0] - prior.box[0]) <= 15
+                            and abs(first.box[2] - prior.box[2]) <= 25)
+            if (prior.document == first.document and prior.page == first.page - 1
+                    and first.box[1] <= min(200, block.page_height * 0.35 if block.page_height else 200)
+                    and same_columns and (not prior_height or prior.box[3] >= prior_height * 0.65)
+                    and all(len(row) == len(prior_headers) for row in block.rows[:2])):
+                for row in block.rows[:2]:
+                    values = clean_values({name: value for name, value in zip(prior_headers, row)
+                                           if name in columns})
+                    if (not any(isinstance(value, int) or re.fullmatch(r"\d+(?:\.\d+)?", str(value))
+                                for value in values.values() if isinstance(value, (str, int)))
+                            or any(_header(value) in columns for value in row)):
+                        break
+                    try:
+                        model.model_validate(values)
+                    except ValidationError:
+                        break
+                else:
+                    headers = prior_headers
+                    issues.append(f"Page {first.page}: inferred table continuation. Verify column mapping.")
+        if block.continuation:
+            issues.append(f"Page {first.page if first else '?'}: inferred table continuation. Verify column mapping.")
         for index, row in enumerate(block.rows):
+            if index in skip:
+                continue
+            if not headers and index + 1 < len(block.rows) and len(row) == len(block.rows[index + 1]):
+                following = block.rows[index + 1]
+                merged = [_header(" ".join((a, b))) for a, b in zip(row, following)]
+                if (required <= set(merged) and set(merged) <= columns | {""}
+                        and len(set(merged) - {""}) > len({_header(value) for value in row} & columns)):
+                    headers = merged
+                    skip.add(index + 1)
+                    continue
             if not any(value.strip() for value in row):
                 continue
             candidate = [_header(value) for value in row]
@@ -160,6 +207,7 @@ def table_records(blocks: list[Block], kind: Kind) -> tuple[list, list[str]]:
             except ValidationError as exc:
                 invalid = ", ".join(str(error["loc"][0]) for error in exc.errors())
                 issues.append(f"Table row {index} has invalid or missing fields: {invalid}.")
+        previous = (first, headers, block.page_height) if first and headers else None
     return records, issues
 
 

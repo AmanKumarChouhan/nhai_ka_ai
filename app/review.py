@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, StringConstraints
 
+from app.pilot_storage import append_event, initialize_journal
+
 Decision = Literal["confirmed", "rejected", "clarification_requested"]
 DECISION_LABELS: dict[Decision, str] = {
     "confirmed": "Confirmed discrepancy",
@@ -19,6 +21,10 @@ DECISION_LABELS: dict[Decision, str] = {
 class ReviewDecision(BaseModel):
     reviewer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
     decision: Decision
+    rationale: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class ApprovalRequest(BaseModel):
     rationale: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
@@ -46,6 +52,8 @@ def initialize(db_path: Path) -> None:
 def record_review(db_path: Path, audit_id: str, review: ReviewDecision) -> None:
     recorded_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with closing(sqlite3.connect(db_path)) as db, db:
+        initialize_journal(db)
+        append_event(db, audit_id, "width_review", review.reviewer, review.model_dump(), recorded_at)
         db.execute(
             """
             INSERT INTO reviews (audit_id, reviewer, decision, rationale, recorded_at)

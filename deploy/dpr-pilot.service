@@ -1,0 +1,20 @@
+[Unit]
+Description=MargDrishti NHAI DPR pilot
+After=network.target
+RequiresMountsFor=/srv/dpr-encrypted
+
+[Service]
+User=dpr
+Group=dpr
+WorkingDirectory=/opt/margdrishti
+EnvironmentFile=/etc/margdrishti/pilot.env
+UMask=0077
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/dpr-encrypted
+ExecStart=/opt/margdrishti/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --workers 1
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

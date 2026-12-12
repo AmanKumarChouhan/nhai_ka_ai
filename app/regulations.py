@@ -21,6 +21,8 @@ class Clause(Input):
     supersedes: list[tuple[Name, Name]] = Field(default_factory=list)
     rule_ids: list[Name] = Field(default_factory=list)
     title: Name
+    standard_code: str | None = None
+    verified_by: Name | None = None
     source: EvidenceRef
 
     @property
@@ -60,6 +62,8 @@ class Citation(Input):
     title: str
     effective_from: date
     quote: str
+    standard_code: str | None = None
+    verified_by: str | None = None
     source: EvidenceRef
 
 
@@ -97,7 +101,8 @@ def citation(clause: Clause) -> Citation:
     if not verify_quote(clause, quote):
         raise ValueError("Citation could not be verified against the configured source.")
     return Citation(clause_id=clause.clause_id, version=clause.version, title=clause.title,
-                    effective_from=clause.effective_from, quote=quote, source=clause.source)
+                    effective_from=clause.effective_from, quote=quote, source=clause.source,
+                    standard_code=clause.standard_code, verified_by=clause.verified_by)
 
 
 def search(corpus: Corpus, query: str, as_of: date, scope: str, *, rule_id: str | None = None,

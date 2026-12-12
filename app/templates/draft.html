@@ -50,6 +50,11 @@
                 Include. I compared these rows with the source.</label>
             {% endif %}
           </div>
+          {% if document.confidence %}
+          <p>Heuristic confidence {{ (document.confidence.score * 100)|round|int }}%.
+            {% if document.confidence.manual_verification_required %}<strong role="alert">Manual verification required.</strong>{% endif %}
+          </p>
+          {% endif %}
           {% if document.issues %}
             <ul class="issues">
               {% for issue in document.issues %}<li>{{ issue }}</li>{% endfor %}

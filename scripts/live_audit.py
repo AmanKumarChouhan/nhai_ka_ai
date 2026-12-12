@@ -116,7 +116,9 @@ def highlight(pdf, ref, path):
 
 
 def main():
-    os.environ["DPR_CORPUS_PATH"] = str(DEMO / "corpus.json")
+    from app.regulations import Corpus
+
+    corpus = Corpus.model_validate_json((DEMO / "corpus.json").read_bytes())
     settings = ("DPR_OLLAMA_MODEL", "DPR_RAGFLOW_URL", "DPR_RAGFLOW_TOKEN", "DPR_RAGFLOW_DATASET")
     missing = [key for key in settings if not os.environ.get(key)]
     if missing:
@@ -135,7 +137,7 @@ def main():
 
     package = {key: value for key, value in expected.items() if key not in RECORD_TYPES}
     db = output / "reviews.sqlite3"
-    with TestClient(create_app(db_path=db), base_url="http://localhost") as client:
+    with TestClient(create_app(db_path=db, demo_corpus=corpus), base_url="http://localhost") as client:
         for kind, pdf in pdfs.items():
             form = {}
             adapter = "docling"

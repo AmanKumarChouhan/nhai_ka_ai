@@ -1,16 +1,19 @@
 """Hold extracted candidate rows until a reviewer assembles them into an audit."""
 
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+from app.pilot_storage import retention_days
+
 
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(db_path)
+    db.execute("PRAGMA secure_delete=ON")
     db.execute(
         """
         CREATE TABLE IF NOT EXISTS package_drafts (
@@ -33,6 +36,20 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     return db
 
 
+def cutoff() -> str:
+    days = retention_days()
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds") if days else ""
+
+
+def purge_expired(db_path: Path) -> int:
+    threshold = cutoff()
+    if not threshold:
+        return 0
+    with closing(_connect(db_path)) as db, db:
+        return db.execute("DELETE FROM package_draft_sources WHERE draft_id IN "
+                          "(SELECT id FROM package_drafts WHERE created_at <= ?)", (threshold,)).rowcount
+
+
 def save(db_path: Path, payload: dict, sources: dict[str, bytes]) -> str:
     draft_id = uuid4().hex
     created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -49,7 +66,8 @@ def load(db_path: Path, draft_id: str) -> dict | None:
         row = db.execute("SELECT created_at, payload, run_id FROM package_drafts WHERE id = ?",
                          (draft_id,)).fetchone()
         sources = [kind for (kind,) in db.execute(
-            "SELECT kind FROM package_draft_sources WHERE draft_id = ?", (draft_id,))]
+            "SELECT kind FROM package_draft_sources JOIN package_drafts ON id = draft_id "
+            "WHERE draft_id = ? AND created_at > ?", (draft_id, cutoff()))]
     if row is None:
         return None
     return {"id": draft_id, "created_at": row[0], "run_id": row[2], "source_kinds": sources, **json.loads(row[1])}
@@ -58,7 +76,7 @@ def load(db_path: Path, draft_id: str) -> dict | None:
 def for_run(db_path: Path, run_id: str) -> tuple[str, dict[str, str]] | None:
     """Map a finding's source label back to the original PDF in its draft."""
     with closing(_connect(db_path)) as db:
-        row = db.execute("SELECT id, payload FROM package_drafts WHERE run_id = ?", (run_id,)).fetchone()
+        row = db.execute("SELECT id, payload FROM package_drafts WHERE run_id = ? AND created_at > ?", (run_id, cutoff())).fetchone()
         if row is None:
             return None
         draft_id, payload = row
@@ -73,8 +91,9 @@ def for_run(db_path: Path, run_id: str) -> tuple[str, dict[str, str]] | None:
 
 def source(db_path: Path, draft_id: str, kind: str) -> bytes | None:
     with closing(_connect(db_path)) as db:
-        row = db.execute("SELECT pdf FROM package_draft_sources WHERE draft_id = ? AND kind = ?",
-                         (draft_id, kind)).fetchone()
+        row = db.execute("SELECT pdf FROM package_draft_sources JOIN package_drafts ON id = draft_id "
+                         "WHERE draft_id = ? AND kind = ? AND created_at > ?",
+                         (draft_id, kind, cutoff())).fetchone()
     return row[0] if row else None
 
 

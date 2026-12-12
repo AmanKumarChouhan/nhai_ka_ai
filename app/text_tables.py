@@ -1,9 +1,8 @@
 """Read simple tables from the text layer of a PDF when Docling is not installed.
 
 This covers born-digital tables with separated columns and headers on one or two
-lines. It does not read scans or tables that continue on a later page without
-repeating the header. Rows from this reader are
-always left for a reviewer to accept.
+lines, and can propose aligned rows from the next page. It does not read scans.
+Rows from this reader always require manual verification.
 """
 
 from contextlib import closing
@@ -113,6 +112,7 @@ def text_layer_blocks(data: bytes, name: str, kind: Kind) -> list[Block]:
     required = {field for field, info in model.model_fields.items()
                 if field != "evidence" and info.is_required()}
     blocks = []
+    prior = None
     with PDFIUM, pdfium.PdfDocument(data) as document:
         for number in range(1, min(len(document), MAX_PAGES) + 1):
             with closing(document[number - 1]) as page, closing(page.get_textpage()) as text_page:
@@ -139,17 +139,42 @@ def text_layer_blocks(data: bytes, name: str, kind: Kind) -> list[Block]:
                 return len(line.cells) > 1 and required <= {_header(cell.text) for cell in line.cells}
 
             index = 0
+            # Carry the last page's column positions only to tightly aligned data near the top.
+            inherited = prior
+            prior = None
             while index < len(lines):
                 head = lines[index]
-                index += 1
+                continuation = False
                 if not is_header(head):
-                    continue
-                rows, evidence, previous, pitch = [[cell.text for cell in head.cells]], [head], head, None
+                    if (inherited is None or index > 3 or height is None
+                            or height - head.top > 200):
+                        index += 1
+                        continue
+                    columns = inherited.cells
+                    if (len(head.cells) != len(columns)
+                            or any(abs(cell.left - column.left) > 15 for cell, column in zip(head.cells, columns))
+                            or not any(any(char.isdigit() for char in cell.text) for cell in head.cells)):
+                        index += 1
+                        continue
+                    continuation = True
+                    head, reference_line = inherited, lines[index]
+                    inherited = None
+                else:
+                    reference_line = head
+                    inherited = None
+                    index += 1
+                rows = [[cell.text for cell in head.cells]]
+                evidence = [reference_line]
+                previous, pitch = (None if continuation else head), None
                 while index < len(lines) and not is_header(lines[index]):
                     line = lines[index]
-                    step = previous.bottom - line.bottom
+                    if continuation and (len(line.cells) != len(head.cells)
+                                         or any(abs(cell.left - column.left) > 15
+                                                for cell, column in zip(line.cells, head.cells))):
+                        break
+                    step = previous.bottom - line.bottom if previous else None
                     # A gap much wider than the first row's marks the end of the table.
-                    if pitch is not None and step > 2.5 * pitch:
+                    if pitch is not None and step is not None and step > 2.5 * pitch:
                         break
                     pitch = pitch or step
                     rows.append(_place(line.cells, head.cells))
@@ -158,5 +183,7 @@ def text_layer_blocks(data: bytes, name: str, kind: Kind) -> list[Block]:
                     index += 1
                 texts = [" | ".join(row) for row in rows]
                 refs = [[reference(line, text)] for line, text in zip(evidence, texts)]
-                blocks.append(Block("\n".join(texts), [refs[0][0]], rows, refs))
+                blocks.append(Block("\n".join(texts), [refs[0][0]], rows, refs, continuation))
+                if len(rows) > 1 and index == len(lines) and height and evidence[-1].bottom <= 0.35 * height:
+                    prior = head
     return blocks

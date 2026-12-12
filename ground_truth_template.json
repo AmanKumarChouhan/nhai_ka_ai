@@ -1,0 +1,8 @@
+{
+  "name": "Replace with authorized project reference",
+  "documents": {"schedule": "schedule.pdf", "drawing": "drawing.pdf", "boq_lines": "boq_lines.pdf"},
+  "cells": {"schedule": [], "drawing": [], "boq_lines": []},
+  "failures": [],
+  "continuous_alignments": [],
+  "ocr": false
+}

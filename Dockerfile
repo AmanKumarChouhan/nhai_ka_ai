@@ -1,13 +1,16 @@
-# Not yet built or run by the project. See DEPLOY.md before relying on it.
+# See PILOT_READINESS.md for encrypted volumes, proxy setup and smoke testing.
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv/margdrishti
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-extraction.txt ./
+ARG INSTALL_OCR=0
+RUN if [ "$INSTALL_OCR" = "1" ]; then pip install --no-cache-dir -r requirements-extraction.txt; """+"\
+"+"""    else pip install --no-cache-dir -r requirements.txt; fi
 
 COPY app ./app
+COPY scripts ./scripts
 # The width audit on the home page reads these two synthetic PDFs at startup.
 COPY tests/fixtures ./tests/fixtures
 
