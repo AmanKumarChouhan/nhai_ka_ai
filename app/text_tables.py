@@ -1,8 +1,8 @@
 """Read simple tables from the text layer of a PDF when Docling is not installed.
 
-This covers born-digital tables whose header sits on one line and whose columns are
-separated by clear gaps. It does not read scans, wrapped headers or tables that
-continue on a later page without repeating the header. Rows from this reader are
+This covers born-digital tables with separated columns and headers on one or two
+lines. It does not read scans or tables that continue on a later page without
+repeating the header. Rows from this reader are
 always left for a reviewer to accept.
 """
 
@@ -79,8 +79,37 @@ def _place(cells: list[Cell], header: list[Cell]) -> list[str]:
     return row
 
 
+def _wrapped_header(upper: Line, lower: Line, fields: set[str], required: set[str]) -> Line | None:
+    # Wrapped text should be within one line of the text above it.
+    if upper.bottom - lower.top > min(upper.top - upper.bottom, lower.top - lower.bottom):
+        return None
+    cells = []
+    top = iter(upper.cells)
+    bottom = iter(lower.cells)
+    top_cell, bottom_cell = next(top, None), next(bottom, None)
+    joined = False
+    while top_cell or bottom_cell:
+        if bottom_cell is None or (top_cell and top_cell.right <= bottom_cell.left):
+            cell, top_cell = top_cell, next(top, None)
+        elif top_cell is None or bottom_cell.right <= top_cell.left:
+            cell, bottom_cell = bottom_cell, next(bottom, None)
+        else:
+            # The horizontal spans overlap, so read this column top to bottom.
+            cell = Cell(f"{top_cell.text} {bottom_cell.text}",
+                        min(top_cell.left, bottom_cell.left), max(top_cell.right, bottom_cell.right))
+            top_cell, bottom_cell = next(top, None), next(bottom, None)
+            joined = True
+        if _header(cell.text) not in fields or (cells and cells[-1].right > cell.left):
+            return None
+        cells.append(cell)
+    if joined and len(cells) > 1 and required <= {_header(cell.text) for cell in cells}:
+        return Line(cells, lower.bottom, upper.top)
+    return None
+
+
 def text_layer_blocks(data: bytes, name: str, kind: Kind) -> list[Block]:
     model = RECORD_TYPES[kind]
+    fields = set(model.model_fields) - {"evidence"}
     required = {field for field, info in model.model_fields.items()
                 if field != "evidence" and info.is_required()}
     blocks = []
@@ -89,7 +118,14 @@ def text_layer_blocks(data: bytes, name: str, kind: Kind) -> list[Block]:
             with closing(document[number - 1]) as page, closing(page.get_textpage()) as text_page:
                 # Boxes are only trusted on unrotated pages.
                 height = page.get_height() if page.get_rotation() == 0 else None
-                lines = _lines(text_page)
+                raw_lines = iter(_lines(text_page))
+                lines = []
+                line = next(raw_lines, None)
+                while line is not None:
+                    following = next(raw_lines, None)
+                    header = _wrapped_header(line, following, fields, required) if following else None
+                    lines.append(header or line)
+                    line = next(raw_lines, None) if header else following
 
             def reference(line: Line, text: str) -> EvidenceRef:
                 box = None
