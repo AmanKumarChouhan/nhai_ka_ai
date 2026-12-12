@@ -386,13 +386,17 @@ def package_router(templates, db_path: Path, *, pilot=False, demo_corpus: Corpus
                     add_tcs_rows(schedule, tcs_schedule)
                     if drawing is not None and not drawing["rows"]:
                         source = f"{drawing['filename']} · {drawing['sha256'][:16]}"
-                        tcs_drawing = tcs_width.drawing_segments(contents["drawing"], source, tcs_schedule)
+                        tcs_drawing, issues = tcs_width.drawing_segments(contents["drawing"], source, tcs_schedule)
+                        drawing["issues"].extend(issues)
+                        if issues and not tcs_drawing:
+                            drawing["adapters"].append(tcs_width.ADAPTER)
                         if tcs_drawing:
                             add_tcs_rows(drawing, tcs_drawing)
             except pdfium.PdfiumError:
                 # Keep the extractor's existing failure visible for damaged PDFs.
                 logger.info("Could not read TCS width sources", exc_info=True)
         if ("drawing" in documents and not documents["drawing"]["rows"]
+                and tcs_width.ADAPTER not in documents["drawing"]["adapters"]
                 and documents.get("schedule", {}).get("rows")):
             read_drawing_notes(documents["drawing"], documents["schedule"], contents["drawing"])
         draft_id = drafts.save(package_db, {

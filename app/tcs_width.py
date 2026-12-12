@@ -103,7 +103,24 @@ def _drawing_measurements(page, text_page, content):
     return [value for _, _, value in ordered]
 
 
-def drawing_segments(data: bytes, name: str, schedule: list[Segment]) -> list[Segment]:
+def _location_rows(content):
+    """Read numbered start/end/length rows only inside an identified TCS location table."""
+    table = re.search(r"(?im)^\s*TCS LOCATION\s*:\s*(?:TCS-1\s+)?"
+                      r"Sr\.?\s*No\.?\s+Chainage\s+Length[ \t]*\r?$", content)
+    if not table:
+        return {}
+    locations = {}
+    for line in content[table.end():].strip().splitlines():
+        row = re.fullmatch(rf"\s*\d+\s+({STATION})\s+({STATION})\s+(\d+)\s*", line)
+        if not row:
+            break
+        bounds = tuple(map(parse_chainage, row.group(1, 2)))
+        if 0 < bounds[1] - bounds[0] == int(row[3]):
+            locations[bounds] = line.strip()
+    return locations
+
+
+def drawing_segments(data: bytes, name: str, schedule: list[Segment]) -> tuple[list[Segment], list[str]]:
     sheets = {}
     with PDFIUM, pdfium.PdfDocument(data) as document:
         for index in range(min(len(document), MAX_PAGES)):
@@ -114,19 +131,26 @@ def drawing_segments(data: bytes, name: str, schedule: list[Segment]) -> list[Se
                 routes = {f"NH-{match[1].upper()}" for match in HIGHWAY.finditer(content)}
                 if len(routes) == 1:
                     dimensions = _drawing_measurements(page, text_page, content)
-                    sheets.setdefault(routes.pop(), []).append((index + 1, dimensions))
+                    sheets.setdefault(routes.pop(), []).append((index + 1, dimensions, _location_rows(content)))
 
     rows = []
+    issues = set()
     for segment in schedule:
         matches = sheets.get(segment.alignment, [])
         if len(matches) != 1 or not matches[0][1]:
             continue
-        page, dimensions = matches[0]
+        page, dimensions, locations = matches[0]
         left = " + ".join(dimensions[:3])
         right = " + ".join(dimensions[3:])
         width = _metres(str(sum(map(int, dimensions))), "mm")
+        location = locations.get((segment.start_m, segment.end_m))
+        if location is None:
+            issues.add(f"Page {page}: TCS-1 template width {width} m. Only segments with a readable "
+                       "matching start and end in the drawing location table can be verified.")
+            continue
         source = EvidenceRef(document=name, page=page,
                              text=f"TCS-1 paved width: ({left}) + ({right}) mm = {width} m.")
         rows.append(Segment(alignment=segment.alignment, segment_id=segment.segment_id, paved_width_m=width,
-                            evidence=[source]))
-    return rows
+                            start_m=segment.start_m, end_m=segment.end_m, evidence=[
+                                source, EvidenceRef(document=name, page=page, text=location)]))
+    return rows, sorted(issues)
