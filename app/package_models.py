@@ -55,6 +55,7 @@ class Segment(Sourced):
     end_m: Chainage | None = None
     carriageway_m: Measure | None = None
     shoulder_m: Measure | None = None
+    paved_width_m: Measure | None = None
 
     @property
     def key(self) -> tuple[str, str]:

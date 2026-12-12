@@ -16,7 +16,7 @@ import httpx
 from pydantic import ValidationError
 import pypdfium2 as pdfium
 
-from app import drafts
+from app import drafts, tcs_width
 from app.audit import render_box
 from app.auth import signed
 from app.drawing_notes import drawing_rows, read_notes
@@ -303,6 +303,13 @@ def package_router(templates, db_path: Path, *, pilot=False, demo_corpus: Corpus
             drawing["issues"].extend([*issues, *unassigned])
         drawing["confidence"] = confidence(drawing["adapters"], drawing["issues"], drawing["rows"])
 
+    def add_tcs_rows(document: dict, rows: list[Segment]) -> None:
+        document["rows"] = [row.model_dump(mode="json") for row in rows]
+        document["issues"] = [issue for issue in document["issues"] if issue != NO_ROWS]
+        document["adapters"].append(tcs_width.ADAPTER)
+        document["confidence"] = confidence(document["adapters"], document["issues"], rows)
+        document["verified"] = False
+
     @router.get("/package-audit", response_class=HTMLResponse)
     def package_home(request: Request):
         return home(request)
@@ -367,6 +374,24 @@ def package_router(templates, db_path: Path, *, pilot=False, demo_corpus: Corpus
                 # text and drawing annotations need the reviewer to accept them first.
                 "verified": result["package_patch"][kind] is not None,
             }
+        # The TCS schedule uses a prose requirement and a chainage-to-sheet table.
+        # Its matching drawing uses separate dimension labels for the paved components.
+        if "schedule" in documents and not documents["schedule"]["rows"]:
+            schedule = documents["schedule"]
+            drawing = documents.get("drawing")
+            try:
+                source = f"{schedule['filename']} · {schedule['sha256'][:16]}"
+                tcs_schedule = tcs_width.schedule_segments(contents["schedule"], source)
+                if tcs_schedule:
+                    add_tcs_rows(schedule, tcs_schedule)
+                    if drawing is not None and not drawing["rows"]:
+                        source = f"{drawing['filename']} · {drawing['sha256'][:16]}"
+                        tcs_drawing = tcs_width.drawing_segments(contents["drawing"], source, tcs_schedule)
+                        if tcs_drawing:
+                            add_tcs_rows(drawing, tcs_drawing)
+            except pdfium.PdfiumError:
+                # Keep the extractor's existing failure visible for damaged PDFs.
+                logger.info("Could not read TCS width sources", exc_info=True)
         if ("drawing" in documents and not documents["drawing"]["rows"]
                 and documents.get("schedule", {}).get("rows")):
             read_drawing_notes(documents["drawing"], documents["schedule"], contents["drawing"])

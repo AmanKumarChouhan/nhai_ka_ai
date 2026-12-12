@@ -8,7 +8,7 @@ from typing import TypeVar
 
 from app.package_models import AuditPackage, Finding, Segment, Sourced
 
-RULESET_VERSION = "dpr@1"
+RULESET_VERSION = "dpr@2"
 CENT = Decimal("0.01")
 Record = TypeVar("Record")
 Key = tuple[str, ...]
@@ -100,9 +100,18 @@ def compare_segments(package: AuditPackage, field: str) -> Iterable[Outcome]:
             for name in ("start_m", "end_m"):
                 yield comparison((*key, name), getattr(schedule, name), getattr(drawing, name),
                                  package.tolerances.chainage_m, f"{name} (m)", schedule, drawing)
-        else:
+            continue
+        compare_paved = field == "carriageway_m" and (
+            schedule.paved_width_m is not None or drawing.paved_width_m is not None)
+        compare_field = not compare_paved or (
+            schedule.carriageway_m is not None or drawing.carriageway_m is not None)
+        if compare_field:
             yield comparison(key, getattr(schedule, field), getattr(drawing, field),
                              package.tolerances.dimension_m, f"{field} (m)", schedule, drawing)
+        if compare_paved:
+            paved_key = (*key, "paved_width_m") if compare_field else key
+            yield comparison(paved_key, schedule.paved_width_m, drawing.paved_width_m,
+                             package.tolerances.dimension_m, "Total paved width (m)", schedule, drawing)
 
 
 def structure_checks(package: AuditPackage, field: str) -> Iterable[Outcome]:
