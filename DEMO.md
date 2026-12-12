@@ -45,7 +45,7 @@ On Windows, use `.venv\Scripts\python`. The demo package is written to `artifact
 
 ## Say this about the limits
 
-- The documents are synthetic. Extraction has not been measured on real or scanned DPRs.
+- This demo uses synthetic documents. A [public NH-4A pilot](INTEGRATIONS.md#extraction-validation) recovered a 14-row underpass table from both the original PDF and an image-only copy. End-to-end validation on a complete real DPR package is still pending.
 - The regulatory context shown for the bundled synthetic package is fictional. No IRC, MoRTH or NHAI text is loaded.
 - Drawings are read from their labelled text. The app does not measure geometry.
 - With Docling installed, tables are read by Docling and scanned pages can use OCR. This laptop demo uses the built-in text-layer reader.
