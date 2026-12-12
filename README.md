@@ -75,7 +75,7 @@ How each PDF is read depends on what is installed:
 | Reader | When it is used | What needs your check |
 | --- | --- | --- |
 | Docling | `requirements-extraction.txt` is installed. Reads tables and, with the OCR option, scanned pages | Tables with rejected rows |
-| Text layer | Docling is not installed. Reads plain tables from born-digital PDFs whose header sits on one line | Every table |
+| Text layer | Docling is not installed. Reads plain tables from born-digital PDFs, including recognized headings that wrap across two closely spaced lines in the same columns | Every table |
 | Annotations | The drawing PDF holds no table. Reads labelled widths such as `CARRIAGEWAY WIDTH 7500 mm` on a page that names one chainage, and assigns them to the schedule segment containing that chainage | Every row |
 
 To try the flow without your own documents, run `.venv/bin/python scripts/make_demo_package.py` and upload the four PDFs it writes to `artifacts/demo-package/`. They contain four planted defects. [The demo runbook](DEMO.md) walks through them.
@@ -113,7 +113,7 @@ The system uses an existing language model to extract and explain information. V
 - **Complete real DPR validation.** The public NH-4A excerpt verifies OCR on a real table and shows a continuation that Docling grouped with adjacent prose. A complete real package with matching schedules, drawings and BOQs is still needed to verify engineering findings end to end.
 - **Real standards.** The clause corpus is fictional. Loading IRC, MoRTH or NHAI text needs licensed copies and an engineer to map each clause to a rule. Set `DPR_CORPUS_PATH` to a reviewed corpus file once you have one.
 - **Drawing geometry.** The app reads labelled text on born-digital drawings. It does not measure lines, follow dimension arrows, or read CAD files or scanned drawings.
-- **Tables that span pages** without repeating their header, and headers that wrap onto two lines, are not read by the text-layer reader.
+- **Tables that span pages** without repeating their header are not read by the text-layer reader. Two-line headers need aligned text and recognized column names.
 
 ## Example finding
 
